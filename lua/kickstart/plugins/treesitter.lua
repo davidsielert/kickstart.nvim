@@ -11,33 +11,57 @@ return {
       local parsers = { 'bash', 'c', 'html', 'lua', 'luadoc', 'markdown', 'markdown_inline', 'vim', 'vimdoc', 'query' }
       require('nvim-treesitter').install(parsers)
 
-      -- Enable treesitter highlighting for all filetypes with installed parsers
-      vim.api.nvim_create_autocmd('FileType', {
-        group = vim.api.nvim_create_augroup('treesitter-highlight', { clear = true }),
-        callback = function(ev)
-          -- Check if a parser is available for this filetype
-          if pcall(vim.treesitter.start, ev.buf) then
-            -- Enable indentation based on treesitter
-            vim.bo[ev.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
-          end
-        end,
-      })
+      local function should_skip(buf)
+        local ft = vim.bo[buf].filetype
+        local bt = vim.bo[buf].buftype
 
-      -- Auto-install parsers when opening a file with a missing parser
+        if bt == 'nofile' or bt == 'prompt' then
+          return true
+        end
+
+        return ft == 'TelescopeResults' or ft == 'TelescopePrompt'
+      end
+
+      local function start_treesitter(buf, lang)
+        local ok = pcall(vim.treesitter.start, buf, lang)
+        if ok then
+          vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+        end
+        return ok
+      end
+
       vim.api.nvim_create_autocmd('FileType', {
-        group = vim.api.nvim_create_augroup('treesitter-auto-install', { clear = true }),
+        group = vim.api.nvim_create_augroup('treesitter-filetype', { clear = true }),
         callback = function(ev)
-          local ft = ev.match
+          local buf = ev.buf
+
+          if should_skip(buf) then
+            return
+          end
+
+          local ft = vim.bo[buf].filetype
           local lang = vim.treesitter.language.get_lang(ft) or ft
+
+          -- If Neovim doesn't even know this language name, don't try
+          -- (prevents "skipping unsupported language" spam)
           if not pcall(vim.treesitter.language.inspect, lang) then
-            -- Parser not installed, try to install it
-            pcall(function()
-              require('nvim-treesitter').install(lang)
-            end)
+            return
+          end
+
+          if start_treesitter(buf, lang) then
+            return
+          end
+
+          local ok_install, install = pcall(require('nvim-treesitter').install, { lang })
+          if not ok_install then
+            return
+          end
+
+          if install:wait(300000) then
+            start_treesitter(buf, lang)
           end
         end,
       })
-
       -- There are additional nvim-treesitter modules that you can use to interact
       -- with nvim-treesitter. You should go explore a few and see what interests you:
       --

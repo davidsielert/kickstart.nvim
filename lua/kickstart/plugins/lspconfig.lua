@@ -25,6 +25,7 @@ return {
       },
     },
     config = function()
+      vim.env.JAVA_HOME = '/usr/lib/jvm/java-21-openjdk'
       -- Brief Aside: **What is LSP?**
       --
       -- LSP is an acronym you've probably heard, but might not understand what it is.
@@ -54,8 +55,12 @@ return {
       --    That is to say, every time a new file is opened that is associated with
       --    an lsp (for example, opening `main.rs` is associated with `rust_analyzer`) this
       --    function will be executed to configure the current buffer
+      local lsp_attach_group = vim.api.nvim_create_augroup('kickstart-lsp-attach', { clear = true })
+      local lsp_highlight_group = vim.api.nvim_create_augroup('kickstart-lsp-highlight', { clear = false })
+      local lsp_detach_group = vim.api.nvim_create_augroup('kickstart-lsp-detach', { clear = false })
+
       vim.api.nvim_create_autocmd('LspAttach', {
-        group = vim.api.nvim_create_augroup('kickstart-lsp-attach', { clear = true }),
+        group = lsp_attach_group,
         callback = function(event)
           -- NOTE: Remember that lua is a real programming language, and as such it is possible
           -- to define small helper and utility functions so you don't have to repeat yourself
@@ -114,15 +119,29 @@ return {
           --
           -- When you move your cursor, the highlights will be cleared (the second autocommand).
           local client = vim.lsp.get_client_by_id(event.data.client_id)
-          if client and client.server_capabilities.documentHighlightProvider then
+          if client and client:supports_method('textDocument/documentHighlight', event.buf) and not vim.b[event.buf].kickstart_lsp_highlight then
+            vim.b[event.buf].kickstart_lsp_highlight = true
+
             vim.api.nvim_create_autocmd({ 'CursorHold', 'CursorHoldI' }, {
+              group = lsp_highlight_group,
               buffer = event.buf,
               callback = vim.lsp.buf.document_highlight,
             })
 
             vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
+              group = lsp_highlight_group,
               buffer = event.buf,
               callback = vim.lsp.buf.clear_references,
+            })
+
+            vim.api.nvim_create_autocmd('LspDetach', {
+              group = lsp_detach_group,
+              buffer = event.buf,
+              callback = function(event2)
+                vim.lsp.buf.clear_references()
+                vim.api.nvim_clear_autocmds { group = lsp_highlight_group, buffer = event2.buf }
+                vim.b[event2.buf].kickstart_lsp_highlight = nil
+              end,
             })
           end
         end,
@@ -150,9 +169,7 @@ return {
         golangci_lint_ls = {},
         --pyright = {},
         pylsp = {},
-        mypy = {},
         rust_analyzer = {},
-        prettier = {},
         -- ... etc. See `:help lspconfig-all` for a list of all the pre-configured LSPs
         --
         -- Some languages (like typescript) have entire language plugins that can be useful:
@@ -165,7 +182,6 @@ return {
         bashls = {},
         html = {},
         helm_ls = {},
-        hclfmt = {},
         jsonls = {},
         svelte = {}, -- you must npm install typescript-svelte-plugin
         --[[ you must also add this to tsconfig.json
@@ -205,6 +221,37 @@ return {
             },
           },
         },
+        -- Add JDTLS here
+        jdtls = {
+          settings = {
+            java = {
+              configuration = {
+                runtimes = {
+                  {
+                    name = 'JavaSE-1.8',
+                    path = '/usr/lib/jvm/java-8-openjdk',
+                  },
+                  {
+                    name = 'JavaSE-17',
+                    path = '/usr/lib/jvm/java-17-openjdk',
+                  },
+                  {
+                    name = 'JavaSE-21',
+                    path = '/usr/lib/jvm/java-21-openjdk',
+                    default = true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      }
+
+      local tools = {
+        'hclfmt',
+        'mypy',
+        'prettier',
+        'stylua',
       }
 
       -- Ensure the servers and tools above are installed
@@ -214,27 +261,24 @@ return {
       --
       --  You can press `g?` for help in this menu
       require('mason').setup()
+      require('mason-lspconfig').setup {
+        automatic_enable = false,
+      }
 
       -- You can add other tools here that you want Mason to install
       -- for you, so that they are available from within Neovim.
       local ensure_installed = vim.tbl_keys(servers or {})
-      vim.list_extend(ensure_installed, {
-        'stylua', -- Used to format lua code
-      })
+      vim.list_extend(ensure_installed, tools)
       require('mason-tool-installer').setup { ensure_installed = ensure_installed }
 
-      require('mason-lspconfig').setup {
-        handlers = {
-          function(server_name)
-            local server = servers[server_name] or {}
-            -- This handles overriding only values explicitly passed
-            -- by the server configuration above. Useful when disabling
-            -- certain features of an LSP (for example, turning off formatting for tsserver)
-            server.capabilities = vim.tbl_deep_extend('force', {}, capabilities, server.capabilities or {})
-            require('lspconfig')[server_name].setup(server)
-          end,
-        },
-      }
+      for server_name, server in pairs(servers) do
+        -- This handles overriding only values explicitly passed
+        -- by the server configuration above. Useful when disabling
+        -- certain features of an LSP (for example, turning off formatting for tsserver)
+        server.capabilities = vim.tbl_deep_extend('force', {}, capabilities, server.capabilities or {})
+        vim.lsp.config(server_name, server)
+        vim.lsp.enable(server_name)
+      end
     end,
   },
 }

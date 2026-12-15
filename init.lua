@@ -107,3 +107,34 @@ require 'lazy-plugins'
 
 -- The line beneath this is called `modeline`. See `:help modeline`
 -- vim: ts=2 sts=2 sw=2 et
+--
+--
+vim.api.nvim_create_autocmd('BufWritePre', {
+  group = vim.api.nvim_create_augroup('AutoMkdir', { clear = true }),
+  callback = function(args)
+    local file = vim.api.nvim_buf_get_name(args.buf)
+    if file == '' then
+      return
+    end
+
+    -- Skip non-file buffers (oil://, fugitive://, etc.)
+    if file:match '^%a%w*://' then
+      return
+    end
+
+    -- Normalize path (resolves ./ ../ and makes it absolute)
+    local abs = vim.fn.fnamemodify(file, ':p')
+    local dir = vim.fn.fnamemodify(abs, ':h')
+
+    -- If dir already exists, nothing to do
+    if vim.fn.isdirectory(dir) == 1 then
+      return
+    end
+
+    -- Try to create it; don't crash Neovim if it fails
+    local ok, err = pcall(vim.fn.mkdir, dir, 'p')
+    if not ok then
+      vim.notify(('AutoMkdir failed for %s\n%s'):format(dir, err), vim.log.levels.WARN)
+    end
+  end,
+})
